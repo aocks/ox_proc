@@ -1,0 +1,30 @@
+/Binaries
+/Intermediate
+/Saved
+/DerivedDataCache
+dist
+dist_uglified
+
+README.tex
+
+# Emacs temporary files
+*~
+
+# Libraries and dlls
+lib*.a
+*.dll
+
+*.pyc
+*.opensdf
+*.suo
+*.sln
+*.sdf
+venv_*
+venv
+.venv
+.coverage
+test_log.txt
+.pytest_cache
+.ruff_cache
+.ipynb_checkpoints
+.aider*

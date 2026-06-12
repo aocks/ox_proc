@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ox_proc"
+version = "0.1.0"
+description = "Launch, monitor, and clean up detached external processes with on-disk status tracking (no broker or worker required)."
+readme = "README.md"
+license = "BSD-2-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+authors = [
+    {name = "Emin Martinian", email = "emin.martinian@gmail.com"},
+]
+keywords = ["subprocess", "background", "detached", "job", "status"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Monitoring",
+]
+dependencies = [
+    "psutil>=5.9",
+]
+
+[project.urls]
+Homepage = "https://github.com/aocks/ox_proc"
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pycodestyle",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ox_proc"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "tests", "README.md", "LICENSE", "pyproject.toml"]
