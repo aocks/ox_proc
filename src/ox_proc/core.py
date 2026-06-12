@@ -271,9 +271,17 @@ def cleanup(base_dir: Optional[str] = None,
     return {'killed': killed, 'deleted': deleted}
 
 
-# ----------------------------------------------------------------------
-# Private helpers
-# ----------------------------------------------------------------------
+def is_managed() -> bool:
+    """Return True if this process was launched via `launch()`.
+
+    Checks for the environment variable named by `RUN_DIR_ENV_VAR`,
+    which `launch()` injects into every child it starts.  Child-side
+    functions like `post_message()` and `write_result()` only make
+    sense when this returns True; calling them otherwise raises
+    `OxProcError`.
+    """
+    return bool(os.environ.get(RUN_DIR_ENV_VAR))
+
 
 def _sanitize_slug(slug: str) -> str:
     """Validate `slug`, returning it unchanged or raising ValueError."""

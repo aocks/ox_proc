@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ox_proc"
-version = "0.1.0"
+version = "0.1.1"
 description = "Launch, monitor, and clean up detached external processes with on-disk status tracking (no broker or worker required)."
 readme = "README.md"
 license = "BSD-2-Clause"
