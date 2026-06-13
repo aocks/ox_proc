@@ -205,10 +205,11 @@ def get_info(run_id: str, base_dir: Optional[str] = None,
 
 
 def get_runs(slug: Optional[str] = None, base_dir: Optional[str] = None,
-             state: Optional[str] = None) -> list[dict]:
-    """Return run IDs + status, optionally filtered by `slug` and/or `state`.
+             state: Optional[str] = None) -> dict[str, dict]:
+    """Return dict of run IDs keys + status values, optionally filtered.
 
-    `state` matches the reconciled run state ("running", "finished",
+    The `slug`, `base_dir` and `state` are used for filtering if provided.
+    The `state` matches the reconciled run state ("running", "finished",
     "died", or "killed"); liveness is re-checked as a side effect, so
     a run that has exited since launch is reported with its true
     state.  Results are sorted, which (given the timestamp in each run
@@ -227,29 +228,6 @@ def get_runs(slug: Optional[str] = None, base_dir: Optional[str] = None,
     return run_ids
 
 
-def list_runs(slug: Optional[str] = None, base_dir: Optional[str] = None,
-              state: Optional[str] = None) -> list[str]:
-    """Return run IDs, optionally filtered by `slug` and/or `state`.
-
-    `state` matches the reconciled run state ("running", "finished",
-    "died", or "killed"); liveness is re-checked as a side effect, so
-    a run that has exited since launch is reported with its true
-    state.  Results are sorted, which (given the timestamp in each run
-    ID) orders runs of a given slug chronologically.
-    """
-    run_ids = []
-    for run_dir in _iter_run_dirs(base_dir):
-        status = _refresh_status(run_dir)
-        if status is None:
-            continue
-        if slug is not None and status['slug'] != slug:
-            continue
-        if state is not None and status['state'] != state:
-            continue
-        run_ids.append(status['run_id'])
-    return sorted(run_ids)
-
-
 def count_live(base_dir: Optional[str] = None) -> dict[str, int]:
     """Return a mapping of slug to number of still-running runs.
 
@@ -257,7 +235,7 @@ def count_live(base_dir: Optional[str] = None) -> dict[str, int]:
     ``count_live().get(slug, 0)`` to query a single slug.
     """
     counts: dict[str, int] = {}
-    for run_id in list_runs(base_dir=base_dir, state='running'):
+    for run_id in get_runs(base_dir=base_dir, state='running'):
         slug = _slug_from_run_id(run_id)
         counts[slug] = counts.get(slug, 0) + 1
     return counts

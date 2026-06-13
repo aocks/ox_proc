@@ -22,12 +22,12 @@ from ox_proc.core import (
     run_dir_for,
     write_result,
     is_managed,
-    list_runs,
+    get_runs,
     is_alive,
     current_run_dir,
 )
 
-__version__ = '0.1.5'
+__version__ = '0.2.0'
 
 __all__ = [
     'DEFAULT_MAX_AGE_SECONDS',
@@ -47,7 +47,7 @@ __all__ = [
     'run_dir_for',
     'write_result',
     'is_managed',
-    'list_runs',
+    'get_runs',
     'is_alive',
     'current_run_dir',
 ]

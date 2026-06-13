@@ -32,6 +32,8 @@ Homepage = "https://github.com/aocks/ox_proc"
 dev = [
     "pytest",
     "pycodestyle",
+    "coverage",
+    "pytest-cov",
 ]
 
 [tool.hatch.version]
