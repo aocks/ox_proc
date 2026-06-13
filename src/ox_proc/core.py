@@ -154,7 +154,7 @@ def post_message(text: str, **extra_fields: Any) -> None:
     """
     record: dict[str, Any] = {'time': _now_iso(), 'text': text}
     record.update(extra_fields)
-    path = os.path.join(_current_run_dir(), 'messages.jsonl')
+    path = os.path.join(current_run_dir(), 'messages.jsonl')
     with open(path, 'a', encoding='utf-8') as handle:
         handle.write(json.dumps(record) + '\n')
 
@@ -167,7 +167,7 @@ def write_result(result: Any) -> None:
     call this on success (even with a trivial value); a dead process
     with no result file is reported as state "died".
     """
-    path = os.path.join(_current_run_dir(), 'result.json')
+    path = os.path.join(current_run_dir(), 'result.json')
     _atomic_write_json(path, {'time': _now_iso(), 'result': result})
 
 
@@ -204,6 +204,52 @@ def get_info(run_id: str, base_dir: Optional[str] = None,
     }
 
 
+def get_runs(slug: Optional[str] = None, base_dir: Optional[str] = None,
+             state: Optional[str] = None) -> list[dict]:
+    """Return run IDs + status, optionally filtered by `slug` and/or `state`.
+
+    `state` matches the reconciled run state ("running", "finished",
+    "died", or "killed"); liveness is re-checked as a side effect, so
+    a run that has exited since launch is reported with its true
+    state.  Results are sorted, which (given the timestamp in each run
+    ID) orders runs of a given slug chronologically.
+    """
+    run_ids = {}
+    for run_dir in sorted(list(_iter_run_dirs(base_dir))):
+        status = _refresh_status(run_dir)
+        if status is None:
+            continue
+        if slug is not None and status['slug'] != slug:
+            continue
+        if state is not None and status['state'] != state:
+            continue
+        run_ids[status['run_id']] = status
+    return run_ids
+
+
+def list_runs(slug: Optional[str] = None, base_dir: Optional[str] = None,
+              state: Optional[str] = None) -> list[str]:
+    """Return run IDs, optionally filtered by `slug` and/or `state`.
+
+    `state` matches the reconciled run state ("running", "finished",
+    "died", or "killed"); liveness is re-checked as a side effect, so
+    a run that has exited since launch is reported with its true
+    state.  Results are sorted, which (given the timestamp in each run
+    ID) orders runs of a given slug chronologically.
+    """
+    run_ids = []
+    for run_dir in _iter_run_dirs(base_dir):
+        status = _refresh_status(run_dir)
+        if status is None:
+            continue
+        if slug is not None and status['slug'] != slug:
+            continue
+        if state is not None and status['state'] != state:
+            continue
+        run_ids.append(status['run_id'])
+    return sorted(run_ids)
+
+
 def count_live(base_dir: Optional[str] = None) -> dict[str, int]:
     """Return a mapping of slug to number of still-running runs.
 
@@ -211,11 +257,9 @@ def count_live(base_dir: Optional[str] = None) -> dict[str, int]:
     ``count_live().get(slug, 0)`` to query a single slug.
     """
     counts: dict[str, int] = {}
-    for run_dir in _iter_run_dirs(base_dir):
-        status = _refresh_status(run_dir)
-        if status is not None and status['state'] == 'running':
-            slug = status['slug']
-            counts[slug] = counts.get(slug, 0) + 1
+    for run_id in list_runs(base_dir=base_dir, state='running'):
+        slug = _slug_from_run_id(run_id)
+        counts[slug] = counts.get(slug, 0) + 1
     return counts
 
 
@@ -240,35 +284,48 @@ def kill_run(run_id: str, base_dir: Optional[str] = None) -> bool:
 
 
 def cleanup(base_dir: Optional[str] = None,
-            ttl_override: Optional[float] = None) -> dict[str, list[str]]:
-    """Perform periodic maintenance over all runs under `base_dir`.
+            ttl_override: Optional[float] = None
+            ) -> dict[str, dict[str, dict]]:
+    """Perform periodic maintenance and return a post-cleanup census.
 
     Live runs that have exceeded their per-run `max_runtime_seconds`
     are killed.  Ended runs are deleted once their TTL (counted from
     observed end time, or `ttl_override` if given) has passed.  Runs
     whose end was never observed are deleted via a backstop counted
-    from launch time.  Returns a dict with lists of killed and
-    deleted run IDs.
+    from launch time.
+
+    Returns a dict keyed by final disposition: the run states
+    ("running", "finished", "died", "killed") plus "deleted".  Each
+    value maps run ID to the run's status dict; for every key except
+    "deleted" this matches what is on disk after cleanup.  For
+    "deleted" it is the status as it was just before removal.  Every
+    run appears under exactly one key.  A run killed during this call
+    appears under "killed" (it still exists on disk); it becomes
+    eligible for deletion on a later call once its TTL elapses.
     """
     now = datetime.datetime.now()
-    killed: list[str] = []
-    deleted: list[str] = []
+    census: dict[str, dict[str, dict]] = {
+        'running': {}, 'finished': {}, 'died': {}, 'killed': {},
+        'deleted': {},
+    }
     for run_dir in list(_iter_run_dirs(base_dir)):
         status = _refresh_status(run_dir)
         run_id = os.path.basename(run_dir)
         if status is not None and status['state'] == 'running':
-            launch_time = _parse_iso(status['launch_time'])
-            limit = status.get('max_runtime_seconds',
-                               DEFAULT_MAX_RUNTIME_SECONDS)
-            if launch_time is not None and limit is not None and \
-                    (now - launch_time).total_seconds() > limit:
-                if kill_run(run_id, base_dir):
-                    killed.append(run_id)
+            killed = _kill_if_over_runtime(run_id, run_dir, status, now,
+                                           base_dir)
+            if killed is not None:
+                census['killed'][run_id] = killed
+            else:
+                census['running'][run_id] = status
             continue
         if _should_delete(status, run_dir, now, ttl_override):
             _remove_run_dir(run_dir)
-            deleted.append(run_id)
-    return {'killed': killed, 'deleted': deleted}
+            census['deleted'][run_id] = status or {}
+            continue
+        if status is not None:
+            census[status['state']][run_id] = status
+    return census
 
 
 def is_managed() -> bool:
@@ -283,6 +340,33 @@ def is_managed() -> bool:
     return bool(os.environ.get(RUN_DIR_ENV_VAR))
 
 
+def current_run_dir() -> str:
+    """Return this process's run directory from the environment."""
+    run_dir = os.environ.get(RUN_DIR_ENV_VAR)
+    if not run_dir:
+        raise OxProcError(
+            f'{RUN_DIR_ENV_VAR} is not set; was this process launched '
+            'via ox_proc.launch()?')
+    return run_dir
+
+
+def is_alive(status: dict[str, Any]) -> bool:
+    """Return True if the process described by `status` is still alive.
+
+    Checks both PID existence and the creation time recorded at
+    launch, so a reused PID is not mistaken for our process.
+    """
+    try:
+        proc = psutil.Process(status['pid'])
+        if proc.create_time() != status['pid_create_time']:
+            return False
+        # An exited-but-unreaped child (the launcher never waited on
+        # it) lingers as a zombie; treat that as dead.
+        return proc.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
 def _sanitize_slug(slug: str) -> str:
     """Validate `slug`, returning it unchanged or raising ValueError."""
     if not slug or not set(slug) <= _SLUG_CHARS:
@@ -291,13 +375,25 @@ def _sanitize_slug(slug: str) -> str:
             'underscore, and hyphen.')
     return slug
 
+def _kill_if_over_runtime(run_id: str, run_dir: str,
+                          status: dict[str, Any],
+                          now: datetime.datetime,
+                          base_dir: Optional[str]
+                          ) -> Optional[dict[str, Any]]:
+    """Kill a live run if it has exceeded its max runtime.
 
-def _slug_from_run_id(run_id: str) -> str:
-    """Extract the slug portion from a run ID."""
-    parts = run_id.rsplit('-', 2)
-    if len(parts) != 3:
-        raise ValueError(f'Malformed run ID: {run_id!r}')
-    return parts[0]
+    Returns the run's re-read status dict (reflecting the finalized
+    "killed" state on disk) if a kill was performed, otherwise None.
+    """
+    launch_time = _parse_iso(status['launch_time'])
+    limit = status.get('max_runtime_seconds', DEFAULT_MAX_RUNTIME_SECONDS)
+    if launch_time is None or limit is None:
+        return None
+    if (now - launch_time).total_seconds() <= limit:
+        return None
+    if not kill_run(run_id, base_dir):
+        return None
+    return _refresh_status(run_dir)
 
 
 def _atomic_write_json(path: str, data: Any) -> None:
@@ -338,32 +434,13 @@ def _parse_iso(text: Optional[str]) -> Optional[datetime.datetime]:
         return None
 
 
-def _current_run_dir() -> str:
-    """Return this process's run directory from the environment."""
-    run_dir = os.environ.get(RUN_DIR_ENV_VAR)
-    if not run_dir:
-        raise OxProcError(
-            f'{RUN_DIR_ENV_VAR} is not set; was this process launched '
-            'via ox_proc.launch()?')
-    return run_dir
-
-
-def _is_alive(status: dict[str, Any]) -> bool:
-    """Return True if the process described by `status` is still alive.
-
-    Checks both PID existence and the creation time recorded at
-    launch, so a reused PID is not mistaken for our process.
-    """
-    try:
-        proc = psutil.Process(status['pid'])
-        if proc.create_time() != status['pid_create_time']:
-            return False
-        # An exited-but-unreaped child (the launcher never waited on
-        # it) lingers as a zombie; treat that as dead.
-        return proc.status() != psutil.STATUS_ZOMBIE
-    except psutil.NoSuchProcess:
-        return False
-
+def _slug_from_run_id(run_id: str) -> str:
+    """Extract the slug portion from a run ID."""
+    parts = run_id.rsplit('-', 2)
+    if len(parts) != 3:
+        raise ValueError(f'Malformed run ID: {run_id!r}')
+    return parts[0]
+    
 
 def _finalize_status(run_dir: str, status: dict[str, Any],
                      state: str) -> None:
@@ -386,7 +463,7 @@ def _refresh_status(run_dir: str) -> Optional[dict[str, Any]]:
     status = _read_json(os.path.join(run_dir, 'status.json'))
     if status is None:
         return None
-    if status['state'] == 'running' and not _is_alive(status):
+    if status['state'] == 'running' and not is_alive(status):
         has_result = os.path.exists(os.path.join(run_dir, 'result.json'))
         _finalize_status(run_dir, status, 'finished' if has_result
                          else 'died')

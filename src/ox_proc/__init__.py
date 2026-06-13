@@ -21,9 +21,13 @@ from ox_proc.core import (
     post_message,
     run_dir_for,
     write_result,
+    is_managed,
+    list_runs,
+    is_alive,
+    current_run_dir,
 )
 
-__version__ = '0.1.0'
+__version__ = '0.1.5'
 
 __all__ = [
     'DEFAULT_MAX_AGE_SECONDS',
@@ -42,4 +46,8 @@ __all__ = [
     'post_message',
     'run_dir_for',
     'write_result',
+    'is_managed',
+    'list_runs',
+    'is_alive',
+    'current_run_dir',
 ]
