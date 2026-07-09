@@ -94,7 +94,8 @@ def launch(cmd: Sequence[str], slug: str,
            ttl_seconds: float = DEFAULT_TTL_SECONDS,
            max_runtime_seconds: Optional[float] =
            DEFAULT_MAX_RUNTIME_SECONDS,
-           max_live: Optional[int] = None) -> str:
+           max_live: Optional[int] = None,
+           cwd: Optional[str] = None) -> str:
     """Launch `cmd` (a list of strings) as a detached subprocess.
 
     The child is placed in its own session so it survives the caller's
@@ -108,9 +109,18 @@ def launch(cmd: Sequence[str], slug: str,
     with this slug are still alive, `TooManyLiveError` is raised (a
     small launch race is accepted; the limit is best-effort).
 
+    `cwd`, if given, is the working directory the child runs in; it is
+    resolved to an absolute path (so it does not depend on the
+    caller's own working directory) and recorded in the status file.
+    This is the natural way to make a package located under a
+    particular directory importable by the child -- combine `cwd` with
+    a ``[sys.executable, "-m", "yourpackage"]`` command.  If None
+    (the default), the child inherits the caller's working directory.
+
     Returns the new run ID.
     """
     slug = _sanitize_slug(slug)
+    cwd = os.path.abspath(cwd) if cwd is not None else None
     if max_live is not None and \
             count_live(base_dir).get(slug, 0) >= max_live:
         raise TooManyLiveError(
@@ -125,7 +135,7 @@ def launch(cmd: Sequence[str], slug: str,
             open(os.path.join(run_dir, 'stderr.log'), 'wb') as err:
         proc = subprocess.Popen(
             cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-            env=env, start_new_session=True)
+            env=env, start_new_session=True, cwd=cwd)
     status = {
         'run_id': run_id,
         'slug': slug,
@@ -133,6 +143,7 @@ def launch(cmd: Sequence[str], slug: str,
         'pid': proc.pid,
         'pid_create_time': psutil.Process(proc.pid).create_time(),
         'cmd': list(cmd),
+        'cwd': cwd,
         'description': description,
         'launch_time': _now_iso(),
         'observed_end_time': None,
@@ -353,6 +364,7 @@ def _sanitize_slug(slug: str) -> str:
             'underscore, and hyphen.')
     return slug
 
+
 def _kill_if_over_runtime(run_id: str, run_dir: str,
                           status: dict[str, Any],
                           now: datetime.datetime,
@@ -418,7 +430,7 @@ def _slug_from_run_id(run_id: str) -> str:
     if len(parts) != 3:
         raise ValueError(f'Malformed run ID: {run_id!r}')
     return parts[0]
-    
+
 
 def _finalize_status(run_dir: str, status: dict[str, Any],
                      state: str) -> None:

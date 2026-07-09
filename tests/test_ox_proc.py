@@ -141,6 +141,52 @@ def test_get_info_unknown_run_returns_none(tmp_path):
         is None
 
 
+def test_cwd_makes_package_importable(tmp_path):
+    base = str(tmp_path / 'runs')
+    pkg_root = tmp_path / 'pkgroot'
+    (pkg_root / 'mypkg').mkdir(parents=True)
+    (pkg_root / 'mypkg' / '__init__.py').write_text("VALUE = 'ok'\n")
+    (pkg_root / 'runner.py').write_text(
+        'import mypkg\nimport ox_proc\n'
+        'ox_proc.write_result(mypkg.VALUE)\n')
+    cmd = [sys.executable, '-m', 'runner']
+
+    # Without cwd the child cannot import the package -> dies.
+    no_cwd = ox_proc.launch(cmd, 'nocwd', base_dir=base)
+    assert _wait_for_end(no_cwd, base)['state'] == 'died'
+
+    # With cwd set, -m puts that dir on sys.path -> import succeeds.
+    with_cwd = ox_proc.launch(cmd, 'withcwd', base_dir=base,
+                              cwd=str(pkg_root))
+    info = _wait_for_end(with_cwd, base)
+    assert info['state'] == 'finished'
+    assert info['result']['result'] == 'ok'
+
+
+def test_cwd_stored_absolute(tmp_path):
+    base = str(tmp_path / 'runs')
+    target = tmp_path / 'workdir'
+    target.mkdir()
+    rel = os.path.relpath(str(target))
+    run_id = ox_proc.launch([sys.executable, '-c', 'pass'], 'cwdabs',
+                            base_dir=base, cwd=rel)
+    info = ox_proc.get_info(run_id, base)
+    assert os.path.isabs(info['cwd'])
+    assert info['cwd'] == str(target)
+
+
+def test_cwd_none_recorded_as_none(tmp_path):
+    base = str(tmp_path)
+    run_id = _launch_snippet(CHILD_OK, 'cwdnone', base)
+    assert ox_proc.get_info(run_id, base)['cwd'] is None
+
+
+def test_cwd_nonexistent_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        ox_proc.launch([sys.executable, '-c', 'pass'], 'cwdbad',
+                       base_dir=str(tmp_path), cwd='/no/such/dir/xyz')
+
+
 # ----------------------------------------------------------------------
 # is_managed / current_run_dir (both sides)
 # ----------------------------------------------------------------------
